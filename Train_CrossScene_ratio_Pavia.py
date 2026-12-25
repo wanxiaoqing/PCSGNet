@@ -1,7 +1,3 @@
-# ==========================================
-# 高光谱跨场景 (Cross-Scene)
-# 方案：源域预训练 + 目标域少样本微调 (Few-Shot)
-# ==========================================
 from operator import truediv
 from sklearn.metrics import confusion_matrix, accuracy_score, classification_report, cohen_kappa_score
 from sklearn.decomposition import PCA
@@ -21,11 +17,11 @@ if __package__:
 else:
     from PCSGNet import PCSGNet
 
-# ================= 跨场景共有 7 类 =================
+
 COMMON_CLASSES = ['Asphalt', 'Meadows', 'Trees', 'Bare Soil',
                   'Bitumen', 'Self-Blocking Bricks', 'Shadows']
 
-# 映射规则: 原标签 -> 新标签 (0代表背景或非共有类，切片时会直接丢弃)
+
 PU_TO_COMMON = {1: 1, 2: 2, 3: 0, 4: 3, 5: 0, 6: 4, 7: 5, 8: 6, 9: 7}
 PC_TO_COMMON = {1: 0, 2: 3, 3: 1, 4: 6, 5: 5, 6: 0, 7: 7, 8: 2, 9: 4}
 
@@ -34,9 +30,7 @@ DATA_PATH = 'E:/Python_code/Contrast_Algorithm/data/'
 
 
 def load_and_align_pavia(data_path, is_source_pu=True):
-    """
-    加载并对齐 PU 和 PC 数据集
-    """
+
     pu_data_file = os.path.join(data_path, "PaviaU.mat")
     pu_gt_file = os.path.join(data_path, "PaviaU_gt.mat")
     pc_data_file = os.path.join(data_path, "Pavia.mat")
@@ -47,11 +41,11 @@ def load_and_align_pavia(data_path, is_source_pu=True):
     pc_x = sio.loadmat(pc_data_file)["pavia"]
     pc_y = sio.loadmat(pc_gt_file)["pavia_gt"]
 
-    # 1. 波段对齐 (截取前 102 波段)
+
     if pu_x.shape[2] == 103:
         pu_x = pu_x[:, :, :102]
 
-    # 2. 标签重映射
+
     pu_y_new = np.zeros_like(pu_y)
     for old_label, new_label in PU_TO_COMMON.items():
         pu_y_new[pu_y == old_label] = new_label
@@ -60,7 +54,7 @@ def load_and_align_pavia(data_path, is_source_pu=True):
     for old_label, new_label in PC_TO_COMMON.items():
         pc_y_new[pc_y == old_label] = new_label
 
-    # 3. 分配 Source 和 Target
+
     if is_source_pu:
         source_x, source_y = pu_x, pu_y_new
         target_x, target_y = pc_x, pc_y_new
@@ -74,9 +68,7 @@ def load_and_align_pavia(data_path, is_source_pu=True):
 
 
 def apply_cross_scene_pca(source_x, target_x, num_components):
-    """
-    带独立归一化的跨场景 PCA：先分别标准化，再用源域拟合 PCA 应用到双域
-    """
+
     H_s, W_s, C = source_x.shape
     H_t, W_t, _ = target_x.shape
 
@@ -101,7 +93,7 @@ def apply_cross_scene_pca(source_x, target_x, num_components):
     return source_pca, target_pca
 
 
-# ==================== 画图与指标函数 ====================
+
 def get_classification_map(y_pred, y):
     height, width = y.shape
     k = 0
@@ -198,7 +190,7 @@ def createImageCubes(X, y, windowSize=5, removeZeroLabels=True):
     if removeZeroLabels:
         patchesData = patchesData[patchesLabels > 0, :, :, :]
         patchesLabels = patchesLabels[patchesLabels > 0]
-        patchesLabels -= 1  # 转换成 0~6
+        patchesLabels -= 1  
     return patchesData, patchesLabels
 
 
@@ -247,7 +239,7 @@ def test(device, net, test_loader):
     return np.array(y_pred_test), np.array(y_test)
 
 
-# ==================== 阶段一：源域预训练 ====================
+
 def train_source_domain(train_loader, epochs, num_classes, learning_rate):
     device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
     net = PCSGNet(num_classes=num_classes).to(device)
@@ -274,14 +266,14 @@ def train_source_domain(train_loader, epochs, num_classes, learning_rate):
     return net, device
 
 
-# ==================== 阶段二：目标域少样本微调 ====================
+
 def fine_tune_target_domain(net, target_pca, target_y, patch_size, device, lr=1e-5, few_shot_ratio=0.01, epochs=25):
     print('\n>>> Stage 2: Preparing Target Few-Shot Data for Fine-Tuning ...')
 
-    # 1. 提取目标域所有样本
+
     X_target_all, y_target_all = createImageCubes(target_pca, target_y, windowSize=patch_size)
 
-    # 2. 划出极少量样本微调 (比如 1%)，剩下 99% 用于盲测评估
+
     X_ft, X_test, y_ft, y_test = train_test_split(
         X_target_all, y_target_all,
         train_size=few_shot_ratio,
@@ -300,7 +292,7 @@ def fine_tune_target_domain(net, target_pca, target_y, patch_size, device, lr=1e
     test_loader = torch.utils.data.DataLoader(DatasetDS(X_test, y_test), batch_size=64, shuffle=False)
 
     criterion = nn.CrossEntropyLoss()
-    # 采用极小的学习率进行微调，避免灾难性遗忘
+
     optimizer = optim.Adam(net.parameters(), lr=lr, weight_decay=1e-4)
 
     print('... ... Start Few-Shot Fine-Tuning on Target Domain ... ...')
@@ -321,28 +313,22 @@ def fine_tune_target_domain(net, target_pca, target_y, patch_size, device, lr=1e
 def main_cross_scene_fewshot(is_source_pu, j, patch_size, learning_rate, few_shot_ratio):
     num_classes = len(COMMON_CLASSES)
 
-    # 1. 加载和对齐数据
     source_x, source_y, target_x, target_y = load_and_align_pavia(DATA_PATH, is_source_pu)
 
-    # 2. 独立标准化 + 仅源域拟合 PCA (降维到 30 通道)
     source_pca, target_pca = apply_cross_scene_pca(source_x, target_x, num_components=30)
 
-    # 3. 构造源域全量训练集
     X_source_all, y_source_all = createImageCubes(source_pca, source_y, windowSize=patch_size)
     X_source_all = X_source_all.reshape(-1, patch_size, patch_size, 30, 1).transpose(0, 4, 3, 1, 2)
     train_loader = torch.utils.data.DataLoader(DatasetDS(X_source_all, y_source_all), batch_size=BATCH_SIZE_TRAIN,
                                                shuffle=True)
 
-    # 4. 阶段一：源域预训练
     net, device = train_source_domain(train_loader, epochs=50, num_classes=num_classes, learning_rate=learning_rate)
 
-    # 5. 阶段二：目标域少样本微调与测试
     fine_tune_epochs = 30
     net, test_loader, target_y = fine_tune_target_domain(
         net, target_pca, target_y, patch_size, device, lr=1e-5, few_shot_ratio=few_shot_ratio, epochs=fine_tune_epochs
     )
 
-    # 6. 计算最终综合指标
     y_pred, y_test = test(device, net, test_loader)
     classification, oa, confusion, each_acc, aa, kappa = acc_reports(y_test, y_pred, COMMON_CLASSES)
 
@@ -351,7 +337,6 @@ def main_cross_scene_fewshot(is_source_pu, j, patch_size, learning_rate, few_sho
     print(f"Average Accuracy (AA): {aa:.2f}%")
     print(f"Cohen Kappa: {kappa:.2f}%")
 
-    # 7. 保存结果与分类图
     task_name = "PU_to_PC" if is_source_pu else "PC_to_PU"
     output_dir = f"CrossScene_FewShot_Results/{type(net).__name__}/{task_name}/{patch_size}"
     os.makedirs(output_dir, exist_ok=True)
@@ -373,23 +358,19 @@ def main_cross_scene_fewshot(is_source_pu, j, patch_size, learning_rate, few_sho
         x_file.write('\n')
         x_file.write(np.array2string(confusion, separator=' '))
 
-        # ==================== 【关键修改处】 ====================
-        # 为了画整张图，必须构建【目标域全量数据】的 DataLoader
         X_target_all, y_target_all = createImageCubes(target_pca, target_y, windowSize=patch_size)
         X_target_all = X_target_all.reshape(-1, patch_size, patch_size, 30, 1).transpose(0, 4, 3, 1, 2)
         full_target_loader = torch.utils.data.DataLoader(DatasetDS(X_target_all, y_target_all), batch_size=64,
                                                          shuffle=False)
 
-        # 传入全量 loader 生成完美的整张分类图
         generate_and_save_map(net, device, full_target_loader, target_y, output_dir, file_prefix)
-        # ========================================================
 
 
 if __name__ == '__main__':
     PATCH_SIZE = 9
     LEARNING_RATE = 0.0004
     RUN_TIMES = 10
-    FEW_SHOT_RATIO = 0.01  # 0.01 代表只取目标域 1% 的标注数据用于微调，剩下的 99% 用于盲测
+    FEW_SHOT_RATIO = 0.01
 
     print("==================================================")
     print(f"  Starting Few-Shot Cross-Scene Evaluation")
