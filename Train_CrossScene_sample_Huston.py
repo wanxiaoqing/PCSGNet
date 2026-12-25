@@ -1,7 +1,3 @@
-# ==========================================
-# 高光谱跨场景 (Cross-Scene)
-# 场景：Houston 2013 -> Houston 2018
-# ==========================================
 from operator import truediv
 from sklearn.metrics import confusion_matrix, accuracy_score, classification_report, cohen_kappa_score
 from sklearn.decomposition import PCA
@@ -19,7 +15,6 @@ if __package__:
 else:
     from PCSGNet import PCSGNet
 
-# ================= 论文设定的 7 个共有类 =================
 COMMON_CLASSES = [
     'Healthy grass', 'Stressed grass', 'Trees', 'Water',
     'Residential buildings', 'Non-residential buildings', 'Road'
@@ -60,35 +55,31 @@ def sample_by_class(X, y, num_per_class, random_state=None):
 
 
 def load_and_align_houston(data_path, is_source_h13=True):
-    """加载并对齐 Houston 2013 和 Houston 2018 数据集"""
+
     h13_data_file = os.path.join(data_path, "Houston.mat")
     h13_gt_file = os.path.join(data_path, "Houston_gt.mat")
     h18_data_file = os.path.join(data_path, "houston_hsi.mat")
     h18_gt_file = os.path.join(data_path, "houston_hsi_gt.mat")
 
-    # 注意：需根据实际保存的字典键名调整这里的 "houston" 字符串
+
     h13_x = sio.loadmat(h13_data_file).get("Houston", sio.loadmat(h13_data_file).get("Houston"))
     h13_y = sio.loadmat(h13_gt_file).get("Houston_gt", sio.loadmat(h13_gt_file).get("Houston_gt"))
     h18_x = sio.loadmat(h18_data_file).get("houston_hsi", sio.loadmat(h18_data_file).get("houston_hsi"))
     h18_y = sio.loadmat(h18_gt_file).get("houston_gt", sio.loadmat(h18_gt_file).get("houston_gt"))
 
-    # ================= 核心修改 1：空间裁剪 =================
-    # 论文选取了 209 x 955 的重叠区域
-    # 注意：如果你的数据集没有预先对齐，请根据实际情况修改这里的切片起始索引
+
     crop_h, crop_w = 209, 955
     h13_x = h13_x[:crop_h, :crop_w, :]
     h13_y = h13_y[:crop_h, :crop_w]
     h18_x = h18_x[:crop_h, :crop_w, :]
     h18_y = h18_y[:crop_h, :crop_w]
 
-    # ================= 核心修改 2：波段对齐 =================
-    # 论文中提到 H18 为 48 波段，H13 为 144 波段，选取对应的 48 波段
+
     min_bands = min(h13_x.shape[2], h18_x.shape[2])
     h13_x = h13_x[:, :, :min_bands]
     h18_x = h18_x[:, :, :min_bands]
 
-    # ================= 核心修改 3：标签映射 =================
-    # 仅保留前 7 个共有的地物类别，大于 7 的全部舍弃（置为 0）
+
     h13_y_new = np.zeros_like(h13_y)
     for i in range(1, 8):
         h13_y_new[h13_y == i] = i
@@ -134,26 +125,25 @@ def apply_cross_scene_pca(source_x, target_x, num_components):
     return source_pca, target_pca
 
 
-# 颜色映射调整为 7 类
 def list_to_colormap(x_list):
     y = np.zeros((x_list.shape[0], 3))
     for index, item in enumerate(x_list):
         if item == 0:
             y[index] = np.array([0, 0, 0]) / 255.
         elif item == 1:
-            y[index] = np.array([0, 255, 0]) / 255.  # 亮绿
+            y[index] = np.array([0, 255, 0]) / 255.  
         elif item == 2:
-            y[index] = np.array([255, 255, 0]) / 255.  # 黄色
+            y[index] = np.array([255, 255, 0]) / 255.  
         elif item == 3:
-            y[index] = np.array([45, 138, 86]) / 255.  # 墨绿
+            y[index] = np.array([45, 138, 86]) / 255.  
         elif item == 4:
-            y[index] = np.array([0, 0, 255]) / 255.  # 深蓝
+            y[index] = np.array([0, 0, 255]) / 255.  
         elif item == 5:
-            y[index] = np.array([255, 0, 0]) / 255.  # 红色
+            y[index] = np.array([255, 0, 0]) / 255.  
         elif item == 6:
-            y[index] = np.array([100, 100, 100]) / 255.  # 灰色
+            y[index] = np.array([100, 100, 100]) / 255.  
         elif item == 7:
-            y[index] = np.array([255, 165, 0]) / 255.  # 橙色
+            y[index] = np.array([255, 165, 0]) / 255.  
     return y
 
 
@@ -280,7 +270,6 @@ def test(device, net, test_loader):
     return np.array(y_pred_test), np.array(y_test)
 
 
-# ==================== 训练与微调 ====================
 def train_source_domain(train_loader, epochs, num_classes, learning_rate):
     device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
     net = PCSGNet(num_classes=num_classes).to(device)
@@ -341,18 +330,14 @@ def fine_tune_target_domain(net, target_pca, target_y, patch_size, device, targe
     return net, test_loader, target_y
 
 
-# ==================== 主流程控制 ====================
 def main_cross_scene_fewshot(is_source_h13, j, patch_size, learning_rate, source_samples_per_class,
                              target_samples_per_class):
     num_classes = len(COMMON_CLASSES)
 
-    # 1. 加载并直接裁剪 Houston 数据 (彻底解决 OOM)
     source_x, source_y, target_x, target_y = load_and_align_houston(DATA_PATH, is_source_h13)
 
-    # 2. PCA 降维 (保留 30 波段)
     source_pca, target_pca = apply_cross_scene_pca(source_x, target_x, num_components=30)
 
-    # 3. 构造源域训练集
     X_source_all, y_source_all = createImageCubes(source_pca, source_y, windowSize=patch_size)
     X_source_train, _, y_source_train, _ = sample_by_class(X_source_all, y_source_all,
                                                            num_per_class=source_samples_per_class)
@@ -363,17 +348,14 @@ def main_cross_scene_fewshot(is_source_h13, j, patch_size, learning_rate, source
     train_loader = torch.utils.data.DataLoader(DatasetDS(X_source_train, y_source_train),
                                                batch_size=BATCH_SIZE_TRAIN, shuffle=True)
 
-    # 4. 预训练
     net, device = train_source_domain(train_loader, epochs=50, num_classes=num_classes, learning_rate=learning_rate)
 
-    # 5. 目标域微调
     fine_tune_epochs = 30
     net, test_loader, target_y = fine_tune_target_domain(
         net, target_pca, target_y, patch_size, device,
         target_samples_per_class=target_samples_per_class, lr=1e-5, epochs=fine_tune_epochs
     )
 
-    # 6. 计算指标
     y_pred, y_test = test(device, net, test_loader)
     classification, oa, confusion, each_acc, aa, kappa = acc_reports(y_test, y_pred, COMMON_CLASSES)
 
@@ -382,7 +364,6 @@ def main_cross_scene_fewshot(is_source_h13, j, patch_size, learning_rate, source
     print(f"Average Accuracy (AA): {aa:.2f}%")
     print(f"Cohen Kappa: {kappa:.2f}%")
 
-    # 7. 保存结果
     task_name = "H13_to_H18" if is_source_h13 else "H18_to_H13"
     output_dir = f"CrossScene_FewShot_Results/{type(net).__name__}/{task_name}/{patch_size}"
     os.makedirs(output_dir, exist_ok=True)
@@ -405,7 +386,6 @@ def main_cross_scene_fewshot(is_source_h13, j, patch_size, learning_rate, source
         x_file.write('\n')
         x_file.write(np.array2string(confusion, separator=' '))
 
-        # 画图数据 (裁剪后的规模非常小，画图速度极快)
         X_target_all, y_target_all = createImageCubes(target_pca, target_y, windowSize=patch_size)
         X_target_all = X_target_all.reshape(-1, patch_size, patch_size, 30, 1).transpose(0, 4, 3, 1, 2)
         full_target_loader = torch.utils.data.DataLoader(DatasetDS(X_target_all, y_target_all), batch_size=64,
@@ -419,7 +399,7 @@ if __name__ == '__main__':
     LEARNING_RATE = 0.0004
     RUN_TIMES = 10
 
-    SOURCE_SAMPLES_PER_CLASS = 1.0  # 读取源域 100% 数据
+    SOURCE_SAMPLES_PER_CLASS = 1.0 
     TARGET_SAMPLES_PER_CLASS = 5
 
     print("==================================================")
